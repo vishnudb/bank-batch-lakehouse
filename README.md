@@ -112,25 +112,67 @@ Re-running a snapshot leaves the counts unchanged (idempotent).
 ```
 bank-batch-lakehouse/
   README.md
-  data_generator/gen_bank_data.py
+  data_generator/
+    gen_bank_data.py
+    gen_scd_snapshot.py
   notebooks/
     01_bronze_reference.py
     02_bronze_transactions.py
     03_silver.py
     04_gold.py
     05_validate.py
+    06_dim_scd2.py
   docs/
     architecture_final.png
     jobs_run_graph.png
+    scd2_customer_history.png
 ```
 
 ## How to run
 
-1. Generate the sample data with `data_generator/gen_bank_data.py`, or use your own files.
-2. Upload it to an S3 location registered as a Unity Catalog external volume (`landing/customers`, `landing/accounts`, `landing/transactions/ingest_date=...`).
-3. Import the notebooks into a Databricks workspace.
-4. Create a job with the five tasks above, set the `run_date` and `catalog` job parameters, and run it.
+## How to run
+
+### 1. Prepare the data
+1. Generate the sample data with `data_generator/gen_bank_data.py` (customers, accounts and three daily transaction files).
+2. Generate the SCD2 snapshots with `data_generator/gen_scd_snapshots.py` (three daily full snapshots of customers and accounts with changes).
+3. Upload everything to an S3 location registered as a Unity Catalog external volume, laid out as:
+   ```
+   landing/customers/customers.csv
+   landing/accounts/accounts.csv
+   landing/transactions/ingest_date=YYYY-MM-DD/txn_YYYY-MM-DD.csv
+   landing/scd/customers/snapshot_date=YYYY-MM-DD/customers.csv
+   landing/scd/accounts/snapshot_date=YYYY-MM-DD/accounts.csv
+   ```
+
+### 2. Set up Databricks
+1. Import the notebooks from `notebooks/` into a workspace folder.
+2. Create the schemas: `bank_bronze`, `bank_silver`, `bank_gold`.
+3. Set the notebook parameters (widgets):
+
+| Parameter | Used by | Example |
+| --- | --- | --- |
+| `catalog` | all notebooks | `<your_catalog>` |
+| `run_date` | notebooks 01 to 05 | `2026-11-24` |
+| `landing_path` | 06_dim_scd2 | `/Volumes/<catalog>/<schema>/bank/landing` |
+| `snapshot_date` | 06_dim_scd2 | `2026-11-24` |
+
+### 3. Run the pipeline
+1. Create the job `bank_daily_batch` with tasks 01 to 05 in order (01 and 02 can run in parallel; 03 depends on both), a `run_date` job parameter, retries and a failure alert.
+2. Load the transaction files one day at a time (day 1, then day 2, then day 3) and run the job after each. Bronze row counts should grow 100, 123, 176, and silver should end with 170 distinct transactions.
+3. Run it again with no new file to confirm the counts do not change.
+
+### 4. Run the SCD Type 2 load
+1. Run `06_dim_scd2` once per snapshot date, **in date order**: `2026-11-24`, `2026-11-25`, `2026-11-26`.
+2. Check the counts after each run against the results table above.
+3. Run the last date again to confirm the load is idempotent.
 
 ## Skills demonstrated
 
-PySpark, Spark SQL, Delta Lake (`MERGE`, schema handling), Auto Loader, Unity Catalog external volumes, Databricks Workflows, AWS S3, data quality and reconciliation, idempotent pipeline design.
+## Skills demonstrated
+
+- **Ingestion:** Auto Loader, incremental batch, full refresh, S3 external volumes
+- **Transformation:** PySpark, Spark SQL, Delta Lake `MERGE`, deduplication
+- **Data modeling:** medallion architecture, SCD Type 2, point-in-time joins
+- **Quality and reliability:** quarantine table, reconciliation checks, idempotent reruns
+- **Orchestration:** Databricks Workflows with parameters, retries, alerts, schedule
+
