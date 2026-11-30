@@ -74,6 +74,30 @@ Job parameter `run_date` = `{{job.start_time.iso_date}}`. Retries are set on eac
 - no duplicate `txn_id` in silver
 - gold totals match silver
 
+## SCD Type 2 dimensions
+
+`dim_customers` and `dim_accounts` keep a full history of changes using SCD Type 2.
+Each day a full snapshot is loaded; a row whose tracked attributes changed (detected with a SHA-256 row hash)
+closes its current version and adds a new one.
+
+| Column | Meaning |
+| --- | --- |
+| `effective_from` | Date this version became valid |
+| `effective_to` | Date it stopped being valid (`9999-12-31` while current) |
+| `is_current` | `true` for the latest version |
+
+Implementation: one Delta `MERGE` over a staged source. Every source row matches the current target row to close it
+when the hash differs, and a second copy of each changed row with a NULL merge key is always inserted as the new version.
+
+![SCD2 history for one customer](docs/scd2_customer_history.png)
+
+| Snapshot | dim_customers total / current | dim_accounts total / current |
+| --- | --- | --- |
+| 2026-11-24 | 200 / 200 | 400 / 400 |
+| 2026-11-25 | 220 / 205 | 418 / 406 |
+| 2026-11-26 | 234 / 208 | 430 / 410 |
+
+Re-running a snapshot leaves the counts unchanged (idempotent).
 ## Results (sample data)
 
 | Check | Result |
