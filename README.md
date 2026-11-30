@@ -47,7 +47,7 @@ VALIDATE reconciliation checks (job fails if counts do not match)
 | Silver | `silver_customers`, `silver_accounts` | Cleaned reference data |
 | Silver | `silver_transactions` | Valid, deduplicated, enriched with branch, city, segment |
 | Silver | `silver_transactions_rejected` | Invalid rows with the reason |
-| Silver | `dim_customers`,`dim_accounts` | SCD Type 2 history witheffective_from, effective_to, is_current |
+| Silver | `dim_customers`,`dim_accounts` | SCD Type 2 history with effective_from, effective_to, is_current |
 | Gold | `gold_branch_daily_summary` | Credits, debits and net flow by branch and day |
 | Gold | `gold_customer_monthly_spend` | Monthly debit spend per customer, ranked within segment |
 | Gold | `gold_high_value_flags` | Successful debits above 50,000 for the fraud team |
@@ -66,6 +66,7 @@ VALIDATE reconciliation checks (job fails if counts do not match)
 5. `05_validate`
 
 Job parameter `run_date` = `{{job.start_time.iso_date}}`. Retries are set on each task, with an email alert on failure and a daily schedule.
+
 The SCD Type 2 load (06_dim_scd2) is run separately, once per snapshot date (see below).
 
 ## Validation
@@ -99,8 +100,10 @@ when the hash differs, and a second copy of each changed row with a NULL merge k
 | 2026-11-26 | 234 / 208 | 430 / 410 |
 
 Re-running a snapshot leaves the counts unchanged (idempotent).
-The data is synthetic and small (about 170 transactions). It is built to test pipeline logic, not performance
+
 ## Results (sample data)
+
+The data is synthetic and small (about 170 transactions). It is built to test pipeline logic, not performance.
 
 | Check | Result |
 | --- | --- |
