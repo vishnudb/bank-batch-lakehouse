@@ -1,10 +1,9 @@
 # Bank Daily Batch Lakehouse (Databricks, Delta Lake, PySpark)
 
-An incremental batch pipeline that ingests daily bank transaction files from AWS S3, cleans and validates them, and produces reporting tables for branch managers and a fraud team. Built on Databricks with the medallion architecture and orchestrated by a Workflows job.
+An incremental batch pipeline that ingests daily bank transaction files from AWS S3 with Auto Loader, cleans and validates them with a quarantine table, keeps customer and account history with SCD Type 2, and produces reporting tables for branch managers and a fraud team. Built on Databricks with the medallion architecture and orchestrated by a Workflows job.
 
 ## Architecture
 
-<!-- Replace this block with a diagram image, for example docs/architecture.png -->
 ![Architecture](docs/architecture_final.png)
 
 ### Data flow (text version)
@@ -48,6 +47,7 @@ VALIDATE reconciliation checks (job fails if counts do not match)
 | Silver | `silver_customers`, `silver_accounts` | Cleaned reference data |
 | Silver | `silver_transactions` | Valid, deduplicated, enriched with branch, city, segment |
 | Silver | `silver_transactions_rejected` | Invalid rows with the reason |
+| Silver | `dim_customers`,`dim_accounts` | SCD Type 2 history witheffective_from, effective_to, is_current |
 | Gold | `gold_branch_daily_summary` | Credits, debits and net flow by branch and day |
 | Gold | `gold_customer_monthly_spend` | Monthly debit spend per customer, ranked within segment |
 | Gold | `gold_high_value_flags` | Successful debits above 50,000 for the fraud team |
@@ -66,6 +66,7 @@ VALIDATE reconciliation checks (job fails if counts do not match)
 5. `05_validate`
 
 Job parameter `run_date` = `{{job.start_time.iso_date}}`. Retries are set on each task, with an email alert on failure and a daily schedule.
+The SCD Type 2 load (06_dim_scd2) is run separately, once per snapshot date (see below).
 
 ## Validation
 
@@ -98,6 +99,7 @@ when the hash differs, and a second copy of each changed row with a NULL merge k
 | 2026-11-26 | 234 / 208 | 430 / 410 |
 
 Re-running a snapshot leaves the counts unchanged (idempotent).
+The data is synthetic and small (about 170 transactions). It is built to test pipeline logic, not performance
 ## Results (sample data)
 
 | Check | Result |
@@ -114,7 +116,7 @@ bank-batch-lakehouse/
   README.md
   data_generator/
     gen_bank_data.py
-    gen_scd_snapshot.py
+    gen_scd_snapshots.py
   notebooks/
     01_bronze_reference.py
     02_bronze_transactions.py
@@ -127,8 +129,6 @@ bank-batch-lakehouse/
     jobs_run_graph.png
     scd2_customer_history.png
 ```
-
-## How to run
 
 ## How to run
 
@@ -163,16 +163,14 @@ bank-batch-lakehouse/
 
 ### 4. Run the SCD Type 2 load
 1. Run `06_dim_scd2` once per snapshot date, **in date order**: `2026-11-24`, `2026-11-25`, `2026-11-26`.
-2. Check the counts after each run against the results table above.
+2. Check the counts after each run against the SCD Type 2 count table above.
 3. Run the last date again to confirm the load is idempotent.
-
-## Skills demonstrated
 
 ## Skills demonstrated
 
 - **Ingestion:** Auto Loader, incremental batch, full refresh, S3 external volumes
 - **Transformation:** PySpark, Spark SQL, Delta Lake `MERGE`, deduplication
-- **Data modeling:** medallion architecture, SCD Type 2, point-in-time joins
+- **Data modeling:** medallion architecture, SCD Type 2 (effective-dated history)
 - **Quality and reliability:** quarantine table, reconciliation checks, idempotent reruns
 - **Orchestration:** Databricks Workflows with parameters, retries, alerts, schedule
 
