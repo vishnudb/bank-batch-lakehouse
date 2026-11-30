@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # 06_dim_scd2: SCD Type 2 dimensions for customers and accounts
 # MAGIC Loads a full daily snapshot and keeps history: a changed row closes the old version and adds a new one.
@@ -9,8 +13,8 @@ from pyspark.sql import functions as F
 from delta.tables import DeltaTable
 
 dbutils.widgets.text("catalog", "batch_catalog")
-dbutils.widgets.text("snapshot_date", "")          # e.g. 2026-11-25 (run the dates in order)
-dbutils.widgets.text("landing_path", "/Volumes/<catalog>/<schema>/bank/landing")
+dbutils.widgets.text("snapshot_date", "2026-11-26")          # e.g. 2026-11-25 (run the dates in order)
+dbutils.widgets.text("landing_path", "/Volumes/batch_catalog/bronze/bank/landing")
 
 cat = dbutils.widgets.get("catalog")
 snap = dbutils.widgets.get("snapshot_date")
@@ -23,11 +27,21 @@ END_DATE = F.to_date(F.lit("9999-12-31"))
 
 # COMMAND ----------
 
+display(_sqldf)
+
+# COMMAND ----------
+
+landing
+
+# COMMAND ----------
+
 def scd2_load(entity, key, tracked):
     """entity: 'customers' or 'accounts'; key: business key column; tracked: columns whose change creates a new version."""
     path = f"{landing}/scd/{entity}/snapshot_date={snap}/{entity}.csv"
     target = f"{cat}.bank_silver.dim_{entity}"
-
+    print("path:", path)
+    print("target:", target)
+    print("key:", key, "| tracked:", tracked)
     int_cols = {"customer_id", "account_id"}
     cols = [key] + [c for c in tracked if c != key]
     src = (spark.read.option("header", True).csv(path)
@@ -96,3 +110,62 @@ scd2_load("accounts", "account_id", ["customer_id", "branch", "account_type"])
 # MAGIC UNION ALL
 # MAGIC SELECT 'accounts', COUNT(*), SUM(CASE WHEN is_current THEN 1 ELSE 0 END), COUNT(DISTINCT account_id)
 # MAGIC FROM batch_catalog.bank_silver.dim_accounts;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SHOW SCHEMAS IN batch_catalog;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT customer_id, COUNT(*) AS versions
+# MAGIC FROM batch_catalog.bank_silver.dim_customers
+# MAGIC GROUP BY customer_id HAVING COUNT(*) > 1
+# MAGIC ORDER BY versions DESC, customer_id;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT COUNT(*) AS customers_changed,
+# MAGIC        SUM(CASE WHEN versions = 3 THEN 1 ELSE 0 END) AS three_versions,
+# MAGIC        SUM(versions) - COUNT(*) AS extra_rows
+# MAGIC FROM (
+# MAGIC   SELECT customer_id, COUNT(*) AS versions
+# MAGIC   FROM batch_catalog.bank_silver.dim_customers
+# MAGIC   GROUP BY customer_id HAVING COUNT(*) > 1
+# MAGIC );
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT customer_id FROM batch_catalog.bank_silver.dim_customers
+# MAGIC GROUP BY customer_id HAVING COUNT(*) = 3 LIMIT 1;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT customer_id, name, city, segment, effective_from, effective_to, is_current
+# MAGIC FROM batch_catalog.bank_silver.dim_customers
+# MAGIC WHERE customer_id = 48
+# MAGIC ORDER BY effective_from;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT COUNT(*) FROM batch_catalog.bank_silver.dim_customers
+# MAGIC WHERE DATE'2026-11-24' >= effective_from AND DATE'2026-11-24' < effective_to;   -- expect 200
+# MAGIC
+# MAGIC
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT COUNT(*) FROM batch_catalog.bank_silver.dim_customers
+# MAGIC WHERE DATE'2026-11-25' >= effective_from AND DATE'2026-11-25' < effective_to;   -- expect 205
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT city FROM batch_catalog.bank_silver.dim_customers
+# MAGIC WHERE customer_id = 48 AND DATE'2026-11-25' >= effective_from AND DATE'2026-11-25' < effective_to;   -- Pune
